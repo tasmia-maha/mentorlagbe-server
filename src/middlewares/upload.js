@@ -3,11 +3,18 @@ import multer from "multer";
 
 const storage = multer.memoryStorage();
 
+const allowedMimeTypes = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+];
+
 const fileFilter = (req, file, cb) => {
-  if (file.mimetype.startsWith("image/")) {
+  if (allowedMimeTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error("Only image files are allowed."), false);
+    cb(new Error("Only JPEG, PNG, WebP and GIF images are allowed."));
   }
 };
 
@@ -16,5 +23,6 @@ export const upload = multer({
   fileFilter,
   limits: {
     fileSize: 5 * 1024 * 1024,
+    files: 1,
   },
 });

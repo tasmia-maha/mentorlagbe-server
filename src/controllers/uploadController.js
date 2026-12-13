@@ -8,6 +8,20 @@ export const uploadImage = async (req, res) => {
       });
     }
 
+    const allowedMimeTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+    ];
+
+    if (!allowedMimeTypes.includes(req.file.detectedMimeType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid image file.",
+      });
+    }
+
     const apiKey = process.env.IMGBB_API_KEY;
 
     if (!apiKey) {
@@ -24,16 +38,30 @@ export const uploadImage = async (req, res) => {
     formData.append("image", base64Image);
 
     const response = await fetch(
-      `https://api.imgbb.com/1/upload?key=${apiKey}`,
+      `https://api.imgbb.com/1/upload?key=${encodeURIComponent(apiKey)}`,
       {
         method: "POST",
         body: formData,
+        signal: AbortSignal.timeout(15000),
       }
     );
 
-    const result = await response.json();
+    let result;
 
-    if (!response.ok || !result.success) {
+    try {
+      result = await response.json();
+    } catch {
+      return res.status(502).json({
+        success: false,
+        message: "Invalid response from image upload service.",
+      });
+    }
+
+    if (
+      !response.ok ||
+      !result.success ||
+      !result.data?.display_url
+    ) {
       console.error("ImgBB upload failed:", result.error?.message);
 
       return res.status(502).json({
@@ -48,6 +76,13 @@ export const uploadImage = async (req, res) => {
       imageUrl: result.data.display_url,
     });
   } catch (error) {
+    if (error.name === "TimeoutError") {
+      return res.status(504).json({
+        success: false,
+        message: "Image upload service timed out. Please try again.",
+      });
+    }
+
     console.error("Image upload error:", error.message);
 
     return res.status(500).json({

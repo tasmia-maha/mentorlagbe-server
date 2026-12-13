@@ -1,5 +1,10 @@
 
+import { ObjectId } from "mongodb";
 import { getCollections } from "../config/collections.js";
+
+// Escape special regex characters in search input
+const escapeRegex = (value) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Create a new tuition
 export const createTuition = async (req, res) => {
@@ -16,19 +21,57 @@ export const createTuition = async (req, res) => {
       description,
     } = req.body;
 
-    // Validate required fields
+    // Validate required text fields
+    const requiredFields = [
+      title,
+      subject,
+      classLevel,
+      description,
+    ];
+
     if (
-      !title ||
-      !subject ||
-      !classLevel ||
-      !mode ||
-      !monthlyFee ||
-      !daysPerWeek ||
-      !description
+      !requiredFields.every(
+        (field) =>
+          typeof field === "string" && field.trim().length > 0
+      )
     ) {
       return res.status(400).json({
         success: false,
         message: "Please provide all required fields.",
+      });
+    }
+
+    // Validate text length
+    if (
+      title.trim().length > 150 ||
+      subject.trim().length > 100 ||
+      classLevel.trim().length > 100 ||
+      description.trim().length > 5000
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "One or more fields exceed the allowed length.",
+      });
+    }
+
+    // Validate optional fields
+    if (
+      (location !== undefined && typeof location !== "string") ||
+      (bannerImage !== undefined && typeof bannerImage !== "string")
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid location or banner image.",
+      });
+    }
+
+    if (
+      (location?.length || 0) > 200 ||
+      (bannerImage?.length || 0) > 2000
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Location or banner image is too long.",
       });
     }
 
@@ -41,12 +84,18 @@ export const createTuition = async (req, res) => {
     }
 
     // Validate fee and days
+    const fee = Number(monthlyFee);
+    const days = Number(daysPerWeek);
+
     if (
-      !Number.isFinite(Number(monthlyFee)) ||
-      Number(monthlyFee) <= 0 ||
-      !Number.isInteger(Number(daysPerWeek)) ||
-      Number(daysPerWeek) < 1 ||
-      Number(daysPerWeek) > 7
+      monthlyFee === undefined ||
+      monthlyFee === null ||
+      monthlyFee === "" ||
+      !Number.isFinite(fee) ||
+      fee <= 0 ||
+      !Number.isInteger(days) ||
+      days < 1 ||
+      days > 7
     ) {
       return res.status(400).json({
         success: false,
@@ -59,6 +108,7 @@ export const createTuition = async (req, res) => {
     // Find logged-in tutor
     const tutor = await users.findOne({
       email: req.user.email,
+      role: "tutor",
     });
 
     if (!tutor) {
@@ -88,8 +138,8 @@ export const createTuition = async (req, res) => {
       classLevel: classLevel.trim(),
       mode,
       location: location?.trim() || "",
-      monthlyFee: Number(monthlyFee),
-      daysPerWeek: Number(daysPerWeek),
+      monthlyFee: fee,
+      daysPerWeek: days,
       bannerImage: bannerImage?.trim() || "",
       description: description.trim(),
       tutorName: tutor.name,
@@ -117,6 +167,7 @@ export const createTuition = async (req, res) => {
   }
 };
 
+
 // Get all approved and active tuitions
 export const getAllTuitions = async (req, res) => {
   try {
@@ -129,6 +180,30 @@ export const getAllTuitions = async (req, res) => {
       mode,
     } = req.query;
 
+    // Validate query parameters
+    if (
+      (search !== undefined && typeof search !== "string") ||
+      (subject !== undefined && typeof subject !== "string") ||
+      (classLevel !== undefined && typeof classLevel !== "string") ||
+      (mode !== undefined && typeof mode !== "string")
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid search or filter parameters.",
+      });
+    }
+
+    if (
+      (search?.length || 0) > 100 ||
+      (subject?.length || 0) > 100 ||
+      (classLevel?.length || 0) > 100
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Search parameters are too long.",
+      });
+    }
+
     // Only show approved and active tuitions
     const filter = {
       approvalStatus: "approved",
@@ -136,26 +211,28 @@ export const getAllTuitions = async (req, res) => {
     };
 
     // Search by title, subject, or description
-    if (search) {
+    if (search?.trim()) {
+      const safeSearch = escapeRegex(search.trim());
+
       filter.$or = [
-        { title: { $regex: search, $options: "i" } },
-        { subject: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
+        { title: { $regex: safeSearch, $options: "i" } },
+        { subject: { $regex: safeSearch, $options: "i" } },
+        { description: { $regex: safeSearch, $options: "i" } },
       ];
     }
 
     // Filter by subject
-    if (subject) {
+    if (subject?.trim()) {
       filter.subject = {
-        $regex: subject,
+        $regex: escapeRegex(subject.trim()),
         $options: "i",
       };
     }
 
     // Filter by class level
-    if (classLevel) {
+    if (classLevel?.trim()) {
       filter.classLevel = {
-        $regex: classLevel,
+        $regex: escapeRegex(classLevel.trim()),
         $options: "i",
       };
     }
@@ -192,12 +269,11 @@ export const getAllTuitions = async (req, res) => {
   }
 };
 
+
 // Get a single approved tuition by ID
 export const getTuitionById = async (req, res) => {
   try {
-    const { ObjectId } = await import("mongodb");
     const { tuitions } = getCollections();
-
     const { id } = req.params;
 
     if (!ObjectId.isValid(id)) {
@@ -234,10 +310,10 @@ export const getTuitionById = async (req, res) => {
   }
 };
 
+
 // Admin: Approve or reject a tuition
 export const updateTuitionApproval = async (req, res) => {
   try {
-    const { ObjectId } = await import("mongodb");
     const { tuitions } = getCollections();
 
     const { id } = req.params;
@@ -259,20 +335,8 @@ export const updateTuitionApproval = async (req, res) => {
       });
     }
 
-    // Check whether tuition exists
-    const existingTuition = await tuitions.findOne({
-      _id: new ObjectId(id),
-    });
-
-    if (!existingTuition) {
-      return res.status(404).json({
-        success: false,
-        message: "Tuition not found.",
-      });
-    }
-
-    // Update approval status
-    await tuitions.updateOne(
+    // Update tuition approval
+    const result = await tuitions.updateOne(
       { _id: new ObjectId(id) },
       {
         $set: {
@@ -281,6 +345,13 @@ export const updateTuitionApproval = async (req, res) => {
         },
       }
     );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Tuition not found.",
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -297,6 +368,7 @@ export const updateTuitionApproval = async (req, res) => {
     });
   }
 };
+
 
 // Tutor: Get my own tuitions
 export const getMyTuitions = async (req, res) => {

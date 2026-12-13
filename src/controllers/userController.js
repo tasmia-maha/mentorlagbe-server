@@ -53,35 +53,88 @@ export const updateMyProfile = async (req, res) => {
 
     const { name, image, phone, bio } = req.body;
 
+    if (
+      req.body.role !== undefined ||
+      req.body.plan !== undefined ||
+      req.body.email !== undefined
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Role, plan and email cannot be changed through profile update.",
+      });
+    }
+
     const allowedFields = {};
 
     if (typeof name === "string") {
-      allowedFields.name = name.trim();
+      const trimmedName = name.trim();
+
+      if (!trimmedName || trimmedName.length > 100) {
+        return res.status(400).json({
+          success: false,
+          message: "Name must be between 1 and 100 characters.",
+        });
+      }
+
+      allowedFields.name = trimmedName;
     }
 
     if (typeof image === "string") {
-      allowedFields.image = image.trim();
+      const trimmedImage = image.trim();
+
+      if (trimmedImage.length > 2048) {
+        return res.status(400).json({
+          success: false,
+          message: "Image URL is too long.",
+        });
+      }
+
+      try {
+        const imageUrl = new URL(trimmedImage);
+
+        if (imageUrl.protocol !== "https:") {
+          throw new Error("Invalid image URL");
+        }
+
+        allowedFields.image = trimmedImage;
+      } catch {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide a valid HTTPS image URL.",
+        });
+      }
     }
 
     if (typeof phone === "string") {
-      allowedFields.phone = phone.trim();
+      const trimmedPhone = phone.trim();
+
+      if (trimmedPhone.length > 20) {
+        return res.status(400).json({
+          success: false,
+          message: "Phone number cannot exceed 20 characters.",
+        });
+      }
+
+      allowedFields.phone = trimmedPhone;
     }
 
     if (typeof bio === "string") {
-      allowedFields.bio = bio.trim();
+      const trimmedBio = bio.trim();
+
+      if (trimmedBio.length > 500) {
+        return res.status(400).json({
+          success: false,
+          message: "Bio cannot exceed 500 characters.",
+        });
+      }
+
+      allowedFields.bio = trimmedBio;
     }
 
     if (Object.keys(allowedFields).length === 0) {
       return res.status(400).json({
         success: false,
         message: "No valid profile fields provided.",
-      });
-    }
-
-    if (allowedFields.name !== undefined && !allowedFields.name) {
-      return res.status(400).json({
-        success: false,
-        message: "Name cannot be empty.",
       });
     }
 
@@ -117,7 +170,7 @@ export const updateMyProfile = async (req, res) => {
       }
     );
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       message: "Profile updated successfully.",
       user: updatedUser,
@@ -125,7 +178,7 @@ export const updateMyProfile = async (req, res) => {
   } catch (error) {
     console.error("Update profile error:", error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to update profile.",
     });

@@ -4,24 +4,26 @@ import { auth } from "../config/auth.js";
 
 export const verifyToken = async (req, res, next) => {
   try {
-    // Get session from BetterAuth
     const session = await auth.api.getSession({
       headers: fromNodeHeaders(req.headers),
     });
 
-    // Check authentication
-    if (!session) {
+    if (
+      !session ||
+      !session.user ||
+      !session.session ||
+      !session.user.id
+    ) {
       return res.status(401).json({
         success: false,
         message: "Unauthorized! Please login first.",
       });
     }
 
-    // Store authenticated user and session
     req.user = session.user;
     req.session = session.session;
 
-    next();
+    return next();
   } catch (error) {
     console.error("Authentication error:", error.message);
 

@@ -3,15 +3,31 @@ import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { getDB } from "./db.js";
 
+const authSecret = process.env.BETTER_AUTH_SECRET;
+const authURL = process.env.BETTER_AUTH_URL;
+const clientURL = process.env.CLIENT_URL;
+
+if (!authSecret || authSecret.length < 32) {
+  throw new Error(
+    "BETTER_AUTH_SECRET must be configured with at least 32 characters."
+  );
+}
+
+if (!authURL) {
+  throw new Error("BETTER_AUTH_URL is missing.");
+}
+
+if (!clientURL) {
+  throw new Error("CLIENT_URL is missing.");
+}
+
 export const auth = betterAuth({
   database: mongodbAdapter(getDB()),
 
-  baseURL: process.env.BETTER_AUTH_URL,
-  secret: process.env.BETTER_AUTH_SECRET,
+  baseURL: authURL,
+  secret: authSecret,
 
-  trustedOrigins: [
-    process.env.CLIENT_URL || "http://localhost:3000",
-  ],
+  trustedOrigins: [clientURL],
 
   emailAndPassword: {
     enabled: true,
@@ -22,7 +38,7 @@ export const auth = betterAuth({
 
     additionalFields: {
       role: {
-        type: ["student", "tutor"],
+        type: "string",
         required: true,
         defaultValue: "student",
         input: true,
@@ -38,11 +54,31 @@ export const auth = betterAuth({
       phone: {
         type: "string",
         required: false,
+        input: false,
       },
 
       bio: {
         type: "string",
         required: false,
+        input: false,
+      },
+    },
+  },
+
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          const safeRole =
+            user.role === "tutor" ? "tutor" : "student";
+
+          return {
+            data: {
+              ...user,
+              role: safeRole,
+            },
+          };
+        },
       },
     },
   },

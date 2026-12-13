@@ -2,38 +2,51 @@
 import { stripe } from "../config/stripe.js";
 import { getCollections } from "../config/collections.js";
 
-// Shared function: Save payment and upgrade user
+// Expected Pro plan prices in cents
+const PLAN_PRICES = {
+  student: 1000, // $10
+  tutor: 1500,   // $15
+};
+
+// Shared function: Validate payment, save payment and upgrade user
 const processSuccessfulPayment = async (session) => {
+  // Verify completed payment
   if (
     session.status !== "complete" ||
-    session.payment_status !== "paid"
+    session.payment_status !== "paid" ||
+    session.mode !== "payment"
   ) {
-    throw new Error("Payment is not completed.");
+    throw new Error("Payment is not completed or valid.");
   }
 
   const {
     userEmail,
-    userName,
     userRole,
     planName,
   } = session.metadata || {};
 
-  if (!userEmail || !userRole || !planName) {
-    throw new Error("Required payment metadata is missing.");
+  // Validate metadata
+  if (
+    !userEmail ||
+    !["student", "tutor"].includes(userRole) ||
+    planName !== "pro"
+  ) {
+    throw new Error("Invalid payment metadata.");
+  }
+
+  // Validate amount and currency
+  const expectedAmount = PLAN_PRICES[userRole];
+
+  if (
+    session.amount_total !== expectedAmount ||
+    session.currency !== "usd"
+  ) {
+    throw new Error("Payment amount or currency is invalid.");
   }
 
   const { users, payments } = getCollections();
 
-  // Check duplicate payment
-  const existingPayment = await payments.findOne({
-    stripeSessionId: session.id,
-  });
-
-  if (existingPayment) {
-    return { alreadyVerified: true };
-  }
-
-  // Find user
+  // Find user and verify role
   const user = await users.findOne({
     email: userEmail,
     role: userRole,
@@ -43,7 +56,12 @@ const processSuccessfulPayment = async (session) => {
     throw new Error("Payment user not found.");
   }
 
-  // Upgrade user plan
+  // Check duplicate payment
+  const existingPayment = await payments.findOne({
+    stripeSessionId: session.id,
+  });
+
+  // Ensure user is upgraded even if payment record already exists
   await users.updateOne(
     { _id: user._id },
     {
@@ -54,14 +72,18 @@ const processSuccessfulPayment = async (session) => {
     }
   );
 
+  if (existingPayment) {
+    return { alreadyVerified: true };
+  }
+
   // Save payment record
   try {
     await payments.insertOne({
-      userEmail,
-      userName: userName || "",
+      userEmail: user.email,
+      userName: user.name || "",
       userRole,
       planName,
-      amount: (session.amount_total || 0) / 100,
+      amount: session.amount_total / 100,
       currency: session.currency,
       transactionId:
         typeof session.payment_intent === "string"
@@ -72,7 +94,7 @@ const processSuccessfulPayment = async (session) => {
       paidAt: new Date(),
     });
   } catch (error) {
-    // Handle duplicate session if webhook and verification run together
+    // Handle duplicate payment from webhook and verification
     if (error.code === 11000) {
       return { alreadyVerified: true };
     }
@@ -82,6 +104,7 @@ const processSuccessfulPayment = async (session) => {
 
   return { alreadyVerified: false };
 };
+
 
 // 1. Create Checkout Session
 export const createCheckoutSession = async (req, res) => {
@@ -114,7 +137,7 @@ export const createCheckoutSession = async (req, res) => {
     }
 
     // Tutor: $15, Student: $10
-    const amount = user.role === "tutor" ? 1500 : 1000;
+    const amount = PLAN_PRICES[user.role];
 
     const clientUrl =
       process.env.CLIENT_URL || "http://localhost:3000";
@@ -141,7 +164,7 @@ export const createCheckoutSession = async (req, res) => {
 
       metadata: {
         userEmail: user.email,
-        userName: user.name,
+        userName: user.name || "",
         userRole: user.role,
         planName: "pro",
       },
@@ -164,6 +187,7 @@ export const createCheckoutSession = async (req, res) => {
     });
   }
 };
+
 
 // 2. Stripe Webhook
 export const handleStripeWebhook = async (req, res) => {
@@ -201,15 +225,19 @@ export const handleStripeWebhook = async (req, res) => {
   }
 };
 
+
 // 3. Verify Checkout Session
 export const verifyCheckoutSession = async (req, res) => {
   try {
     const { sessionId } = req.body;
 
-    if (!sessionId) {
+    if (
+      typeof sessionId !== "string" ||
+      !sessionId.trim()
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Session ID is required.",
+        message: "Valid session ID is required.",
       });
     }
 
@@ -225,18 +253,7 @@ export const verifyCheckoutSession = async (req, res) => {
       });
     }
 
-    // Verify payment status
-    if (
-      session.status !== "complete" ||
-      session.payment_status !== "paid"
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Payment verification failed.",
-      });
-    }
-
-    // Save payment and upgrade user
+    // Validate payment and upgrade user
     const result = await processSuccessfulPayment(session);
 
     return res.status(200).json({
@@ -246,15 +263,23 @@ export const verifyCheckoutSession = async (req, res) => {
         : "Payment verified successfully.",
       alreadyVerified: result.alreadyVerified,
       paymentStatus: session.payment_status,
-      planName: session.metadata?.planName,
+      planName: session.metadata.planName,
     });
-
   } catch (error) {
     console.error("Verify checkout session error:", error);
 
-    return res.status(500).json({
+    const isValidationError = [
+      "Payment is not completed or valid.",
+      "Invalid payment metadata.",
+      "Payment amount or currency is invalid.",
+      "Payment user not found.",
+    ].includes(error.message);
+
+    return res.status(isValidationError ? 400 : 500).json({
       success: false,
-      message: "Failed to verify payment session.",
+      message: isValidationError
+        ? error.message
+        : "Failed to verify payment session.",
     });
   }
 };

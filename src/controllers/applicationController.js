@@ -13,10 +13,26 @@ export const createApplication = async (req, res) => {
     } = req.body;
 
     // Validate required fields
-    if (!tuitionId || !studentPhone || !preferredSchedule) {
+    if (
+      typeof tuitionId !== "string" ||
+      typeof studentPhone !== "string" ||
+      typeof preferredSchedule !== "string" ||
+      !studentPhone.trim() ||
+      !preferredSchedule.trim()
+    ) {
       return res.status(400).json({
         success: false,
         message: "Please provide all required fields.",
+      });
+    }
+
+    if (
+      studentNote !== undefined &&
+      typeof studentNote !== "string"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid student note.",
       });
     }
 
@@ -43,9 +59,11 @@ export const createApplication = async (req, res) => {
       });
     }
 
+    const tuitionObjectId = new ObjectId(tuitionId);
+
     // Find approved and active tuition
     const tuition = await tuitions.findOne({
-      _id: new ObjectId(tuitionId),
+      _id: tuitionObjectId,
       approvalStatus: "approved",
       isActive: true,
     });
@@ -59,7 +77,7 @@ export const createApplication = async (req, res) => {
 
     // Check duplicate application
     const existingApplication = await applications.findOne({
-      tuitionId: new ObjectId(tuitionId),
+      tuitionId: tuitionObjectId,
       studentEmail: student.email,
     });
 
@@ -72,7 +90,7 @@ export const createApplication = async (req, res) => {
 
     // Create application document
     const newApplication = {
-      tuitionId: new ObjectId(tuitionId),
+      tuitionId: tuitionObjectId,
       tuitionTitle: tuition.title,
       subject: tuition.subject,
       monthlyFee: tuition.monthlyFee,
@@ -95,6 +113,14 @@ export const createApplication = async (req, res) => {
       application: newApplication,
     });
   } catch (error) {
+    // Handle duplicate application race condition
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "You have already applied for this tuition.",
+      });
+    }
+
     console.error("Create application error:", error);
 
     return res.status(500).json({
@@ -164,7 +190,6 @@ export const getTutorApplicants = async (req, res) => {
 // Tutor: Accept or reject an application
 export const updateApplicationStatus = async (req, res) => {
   try {
-    const { ObjectId } = await import("mongodb");
     const { applications } = getCollections();
 
     const { id } = req.params;
@@ -186,28 +211,15 @@ export const updateApplicationStatus = async (req, res) => {
       });
     }
 
-    // Find application belonging to this tutor
-    const application = await applications.findOne({
-      _id: new ObjectId(id),
-      tutorEmail: req.user.email,
-    });
+    const applicationId = new ObjectId(id);
 
-    if (!application) {
-      return res.status(404).json({
-        success: false,
-        message: "Application not found.",
-      });
-    }
-
-    if (application.status !== "pending") {
-      return res.status(409).json({
-        success: false,
-        message: "This application has already been processed.",
-      });
-    }
-
-    await applications.updateOne(
-      { _id: new ObjectId(id) },
+    // Update only if the application is still pending
+    const result = await applications.updateOne(
+      {
+        _id: applicationId,
+        tutorEmail: req.user.email,
+        status: "pending",
+      },
       {
         $set: {
           status,
@@ -215,6 +227,25 @@ export const updateApplicationStatus = async (req, res) => {
         },
       }
     );
+
+    if (result.modifiedCount === 0) {
+      const application = await applications.findOne({
+        _id: applicationId,
+        tutorEmail: req.user.email,
+      });
+
+      if (!application) {
+        return res.status(404).json({
+          success: false,
+          message: "Application not found.",
+        });
+      }
+
+      return res.status(409).json({
+        success: false,
+        message: "This application has already been processed.",
+      });
+    }
 
     return res.status(200).json({
       success: true,

@@ -5,27 +5,41 @@ import { createIndexes } from "./config/indexes.js";
 
 const PORT = process.env.PORT || 5000;
 
+let server;
+let isShuttingDown = false;
+
+const shutdown = () => {
+  if (isShuttingDown) return;
+
+  isShuttingDown = true;
+  console.log("Shutting down server...");
+
+  if (!server) {
+    process.exit(0);
+    return;
+  }
+
+  server.close((error) => {
+    if (error) {
+      console.error("Error closing HTTP server:", error);
+      process.exit(1);
+    }
+
+    console.log("HTTP server closed.");
+    process.exit(0);
+  });
+};
+
 const startServer = async () => {
   try {
     await connectDB();
-
     await createIndexes();
 
-    // Load app after MongoDB connection
     const { default: app } = await import("./app.js");
 
-    const server = app.listen(PORT, () => {
+    server = app.listen(PORT, () => {
       console.log(`MentorLagbe server running on port ${PORT}`);
     });
-
-    const shutdown = () => {
-      console.log("Shutting down server...");
-
-      server.close(() => {
-        console.log("HTTP server closed.");
-        process.exit(0);
-      });
-    };
 
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);

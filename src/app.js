@@ -104,4 +104,44 @@ app.get("/api/health", (req, res) => {
   });
 });
 
+// 404 - Route Not Found
+app.use((req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "API route not found.",
+  });
+});
+
+// Global Error Handler
+app.use((err, req, res, next) => {
+  console.error("Global Error:", err.message);
+
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  // Multer file size limit
+  if (err.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({
+      success: false,
+      message: "Image size must not exceed 5MB.",
+    });
+  }
+
+  // Other Multer errors
+  if (err.code && err.code.startsWith("LIMIT_")) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid file upload request.",
+    });
+  }
+
+  return res.status(err.status || 500).json({
+    success: false,
+    message:
+      process.env.NODE_ENV === "production"
+        ? "Internal server error."
+        : err.message || "Something went wrong.",
+  });
+});
 export default app;

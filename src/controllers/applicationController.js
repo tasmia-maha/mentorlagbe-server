@@ -36,8 +36,19 @@ export const createApplication = async (req, res) => {
       });
     }
 
+    // Validate input lengths
+    if (
+      studentPhone.trim().length > 20 ||
+      preferredSchedule.trim().length > 200 ||
+      (studentNote && studentNote.trim().length > 1000)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "One or more fields exceed the allowed length.",
+    });
+  }
     // Validate tuition ID
-    if (!ObjectId.isValid(tuitionId)) {
+    if (!/^[0-9a-fA-F]{24}$/.test(tuitionId)) {
       return res.status(400).json({
         success: false,
         message: "Invalid tuition ID.",

@@ -28,6 +28,15 @@ export const auth = betterAuth({
   secret: authSecret,
 
   trustedOrigins: [clientURL],
+    advanced: {
+    useSecureCookies: true,
+
+    defaultCookieAttributes: {
+      sameSite: "none",
+      secure: true,
+      httpOnly: true,
+    },
+  },
 
   emailAndPassword: {
     enabled: true,

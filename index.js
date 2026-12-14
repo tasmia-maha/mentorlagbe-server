@@ -1,36 +1,12 @@
-import express from 'express';
-import "dotenv/config"
-import cors from 'cors';
-import { connectDB } from './src/config/db.js';
 
+import "dotenv/config";
+import express from "express";
+import { connectDB } from "./src/config/db.js";
+import { createIndexes } from "./src/config/indexes.js";
 
-const app = express();
-const port = process.env.PORT || 5000;
+await connectDB();
+await createIndexes();
 
-app.use(express.json());
-app.use(cors({
-  origin:process.env.CLIENT_URL,
-  credentials:true
-}));
+const { default: app } = await import("./src/app.js");
 
-app.get('/', (req, res) => {
-  res.status(200).json({
-    success:true,
-    message:"Welcome to MentorLagbe API",
-  });
-});
-
-const startServer=async()=>{
-  try{
-    await connectDB();
-    app.listen(port, () => {
-    console.log(`MentorLagbe server running on port ${port}`);
-    });
-  }catch(error){
-    console.error("Server startup failed",error.message);
-    process.exit(1);
-    }
-}
-  
-startServer()
-
+export default app;

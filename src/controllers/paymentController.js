@@ -56,13 +56,41 @@ const processSuccessfulPayment = async (session) => {
     throw new Error("Payment user not found.");
   }
 
-  // Check duplicate payment
-  const existingPayment = await payments.findOne({
-    stripeSessionId: session.id,
-  });
+  const transactionId =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : session.payment_intent?.id || session.id;
 
-  // Ensure user is upgraded even if payment record already exists
-  await users.updateOne(
+  // Save payment record first (idempotent)
+  try {
+    await payments.insertOne({
+      userEmail: user.email,
+      userName: user.name || "",
+      userRole,
+      planName,
+      amount: session.amount_total / 100,
+      currency: session.currency,
+      transactionId,
+      stripeSessionId: session.id,
+      paymentStatus: "paid",
+      paidAt: new Date(),
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      const existingPayment = await payments.findOne({
+        stripeSessionId: session.id,
+      });
+      if (!existingPayment) {
+        throw error;
+      }
+    } else {
+      throw error;
+    }
+  }
+
+
+  // Upgrade user after payment record is saved
+  const updateResult = await users.updateOne(
     { _id: user._id },
     {
       $set: {
@@ -72,39 +100,12 @@ const processSuccessfulPayment = async (session) => {
     }
   );
 
-  if (existingPayment) {
-    return { alreadyVerified: true };
+  if (updateResult.matchedCount === 0) {
+    throw new Error("Payment user not found.");
   }
 
-  // Save payment record
-  try {
-    await payments.insertOne({
-      userEmail: user.email,
-      userName: user.name || "",
-      userRole,
-      planName,
-      amount: session.amount_total / 100,
-      currency: session.currency,
-      transactionId:
-        typeof session.payment_intent === "string"
-          ? session.payment_intent
-          : session.payment_intent?.id || session.id,
-      stripeSessionId: session.id,
-      paymentStatus: "paid",
-      paidAt: new Date(),
-    });
-  } catch (error) {
-    // Handle duplicate payment from webhook and verification
-    if (error.code === 11000) {
-      return { alreadyVerified: true };
-    }
-
-    throw error;
-  }
-
-  return { alreadyVerified: false };
+  return { alreadyVerified: updateResult.modifiedCount === 0 };
 };
-
 
 // 1. Create Checkout Session
 export const createCheckoutSession = async (req, res) => {
@@ -188,13 +189,11 @@ export const createCheckoutSession = async (req, res) => {
   }
 };
 
-
 // 2. Stripe Webhook
 export const handleStripeWebhook = async (req, res) => {
   const signature = req.headers["stripe-signature"];
 
   let event;
-
   try {
     event = stripe.webhooks.constructEvent(
       req.body,
@@ -283,7 +282,6 @@ export const verifyCheckoutSession = async (req, res) => {
     });
   }
 };
-
 
 // Admin: Get all payment transactions
 export const getAllPayments = async (req, res) => {

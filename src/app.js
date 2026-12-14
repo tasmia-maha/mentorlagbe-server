@@ -26,7 +26,7 @@ app.use(
 // BetterAuth route
 app.all("/api/auth/*splat", toNodeHandler(auth));
 
-// Stripe Webhook - must be before express.json()
+// Stripe Webhook
 app.post(
   "/api/payments/webhook",
   express.raw({ type: "application/json" }),

@@ -122,6 +122,7 @@ export const createTuition = async (req, res) => {
     if (tutor.plan === "free") {
       const tuitionCount = await tuitions.countDocuments({
         tutorEmail: tutor.email,
+        approvalStatus: { $in: ["pending", "approved"] },
       });
 
       if (tuitionCount >= 2) {
@@ -337,7 +338,9 @@ export const updateTuitionApproval = async (req, res) => {
 
     // Update tuition approval
     const result = await tuitions.updateOne(
-      { _id: new ObjectId(id) },
+      { _id: new ObjectId(id),
+        approvalStatus: "pending"
+       },
       {
         $set: {
           approvalStatus,
